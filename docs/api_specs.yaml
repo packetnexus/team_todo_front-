@@ -1,0 +1,538 @@
+openapi: 3.0.3
+info:
+  title: チームTODO管理 API
+  description: |
+    チームのTODOとメンバーを管理するバックエンドAPI。
+    バックエンドプロジェクト（team-todo）の docs/api 配下のAPI仕様書（API-001〜API-008）を元に作成している。
+    認証は行わない。更新系APIでは、操作者のメンバーIDを X-Actor-Id ヘッダで指定する。
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+    description: ローカル開発環境
+tags:
+  - name: Todo
+    description: TODO管理
+  - name: Member
+    description: メンバー管理
+
+paths:
+  /v1/todos:
+    get:
+      tags: [Todo]
+      operationId: listTodos
+      summary: TODO一覧取得（API-001）
+      description: |
+        フィルタ・ソート機能付きでTODO一覧を取得する。
+        - status 指定時は、そのステータスのみを対象とする（include_completed より優先）。
+        - status 未指定かつ include_completed=false（デフォルト）の場合は、status が DONE のTODOを除外する。
+        - status 未指定かつ include_completed=true の場合は、全ステータスを対象とする。
+        - ソートは sort_by / sort_order で指定する。同じ値の行は id 昇順。priority の asc は HIGH → MID → LOW の順。
+        - 削除済み（論理削除）のメンバーも担当者・作成者・更新者として返す（isDeleted=true）。
+        - isOverdue は dueDate が今日（Asia/Tokyo）より前、かつ status が DONE 以外の場合に true。期限が今日のTODOは期限超過にしない。
+        - 0件の場合は空配列を返す。
+      parameters:
+        - name: status
+          in: query
+          description: ステータスで絞り込む
+          required: false
+          schema:
+            $ref: '#/components/schemas/TodoStatus'
+        - name: assignee_id
+          in: query
+          description: 担当者IDで絞り込む
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: priority
+          in: query
+          description: 優先度で絞り込む
+          required: false
+          schema:
+            $ref: '#/components/schemas/TodoPriority'
+        - name: include_completed
+          in: query
+          description: 完了（DONE）のTODOを含めるか
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: sort_by
+          in: query
+          description: ソート項目
+          required: false
+          schema:
+            type: string
+            enum: [due_date, priority, created_at]
+            default: due_date
+        - name: sort_order
+          in: query
+          description: ソート順
+          required: false
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListTodoResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Todo]
+      operationId: createTodo
+      summary: TODO新規作成（API-002）
+      description: |
+        新しいTODOを作成し、担当者と期限を割り当てる。
+        - status は指定不可で、常に TODO（未着手）で作成される。リクエストボディに status が含まれている場合は 400。
+        - 担当者および X-Actor-Id のメンバーが存在しない、または削除済みの場合は 404。
+      parameters:
+        - $ref: '#/components/parameters/ActorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTodoRequest'
+      responses:
+        '201':
+          description: 作成成功（ボディなし）
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/todos/{id}:
+    put:
+      tags: [Todo]
+      operationId: updateTodo
+      summary: TODO更新（API-003）
+      description: |
+        既存のTODOの内容を更新する（全体更新）。全項目必須。
+        - TODO、担当者、X-Actor-Id のメンバーのいずれかが存在しない場合は 404（メンバーは削除済みも存在しない扱い）。
+      parameters:
+        - $ref: '#/components/parameters/ActorId'
+        - name: id
+          in: path
+          description: 更新対象のTODO ID
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTodoRequest'
+      responses:
+        '204':
+          description: 更新成功（ボディなし）
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Todo]
+      operationId: deleteTodo
+      summary: TODO削除（API-004）
+      description: |
+        指定したTODOを削除する（物理削除）。
+        - TODO、または X-Actor-Id のメンバーが存在しない（削除済み含む）場合は 404。
+      parameters:
+        - $ref: '#/components/parameters/ActorId'
+        - name: id
+          in: path
+          description: 削除対象のTODO ID
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: 削除成功（ボディなし）
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/members:
+    get:
+      tags: [Member]
+      operationId: listMembers
+      summary: メンバー一覧取得（API-005）
+      description: |
+        チームのメンバー一覧を取得する。
+        - 削除済みのメンバーは含めない。id 昇順。
+        - 作成者・更新者が削除済みでも名前を返す。
+        - 0件の場合は空配列を返す。
+        - X-Actor-Id は不要。
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListMemberResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    post:
+      tags: [Member]
+      operationId: createMember
+      summary: メンバー新規作成（API-006）
+      description: |
+        新しいメンバーを登録する。
+        - X-Actor-Id のメンバーが存在しない（削除済み含む）場合は 404。
+        - 同じ名前のメンバーが既に存在する場合は 409。削除済みのメンバーも重複チェックの対象。
+      parameters:
+        - $ref: '#/components/parameters/ActorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMemberRequest'
+      responses:
+        '201':
+          description: 作成成功（ボディなし）
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /v1/members/{id}:
+    put:
+      tags: [Member]
+      operationId: updateMember
+      summary: メンバー更新（API-007）
+      description: |
+        既存のメンバーの名前を変更する（全体更新）。
+        - 対象メンバー、または X-Actor-Id のメンバーが存在しない（削除済み含む）場合は 404。
+        - 別のメンバーが同じ名前を使用している場合は 409。削除済みのメンバーも対象。対象メンバー自身の現在の名前と同じ値は重複としない。
+      parameters:
+        - $ref: '#/components/parameters/ActorId'
+        - name: id
+          in: path
+          description: 更新対象のメンバーID
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemberRequest'
+      responses:
+        '204':
+          description: 更新成功（ボディなし）
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    delete:
+      tags: [Member]
+      operationId: deleteMember
+      summary: メンバー削除（API-008）
+      description: |
+        指定したメンバーを削除する（論理削除）。
+        - 対象メンバー（削除済みを含む）、または X-Actor-Id のメンバー（削除済みを含む）が存在しない場合は 404。
+        - TODOの参照チェックは行わない。削除済みメンバーが担当・作成・更新したTODOは残り、TODO一覧では isDeleted=true で返る。
+        - 未完了の担当TODOの確認は、画面が削除前に GET /v1/todos?assignee_id={id} を呼び出して行う。
+      parameters:
+        - $ref: '#/components/parameters/ActorId'
+        - name: id
+          in: path
+          description: 削除対象のメンバーID
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: 削除成功（ボディなし）
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+components:
+  parameters:
+    ActorId:
+      name: X-Actor-Id
+      in: header
+      description: 操作者（作成者・更新者・削除実行者）として記録するメンバーID
+      required: true
+      schema:
+        type: integer
+        format: int64
+
+  responses:
+    BadRequest:
+      description: バリデーションエラー（必須項目不足、不正な値、X-Actor-Id 未指定または整数でない など）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: 対象なし（指定したID、担当者、X-Actor-Id のメンバーが存在しない）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: 重複（同じ名前のメンバーが既に存在する）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalServerError:
+      description: サーバーエラー
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    TodoStatus:
+      type: string
+      description: TODOのステータス（TODO=未着手、IN_PROGRESS=進行中、DONE=完了）
+      enum: [TODO, IN_PROGRESS, DONE]
+
+    TodoPriority:
+      type: string
+      description: TODOの優先度
+      enum: [HIGH, MID, LOW]
+
+    MemberRef:
+      type: object
+      description: TODOに紐づくメンバー情報（担当者・作成者・更新者）
+      required: [id, name, isDeleted]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: メンバーID
+        name:
+          type: string
+          description: 名前
+        isDeleted:
+          type: boolean
+          description: 削除済み（論理削除）のメンバーの場合 true
+
+    MemberSummary:
+      type: object
+      description: メンバーの作成者・更新者情報
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: メンバーID
+        name:
+          type: string
+          description: 名前
+
+    Todo:
+      type: object
+      required:
+        - id
+        - title
+        - assignee
+        - dueDate
+        - status
+        - priority
+        - isOverdue
+        - createdBy
+        - updatedBy
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: TODO ID
+        title:
+          type: string
+          description: タイトル
+        assignee:
+          $ref: '#/components/schemas/MemberRef'
+        dueDate:
+          type: string
+          format: date
+          description: 期限（yyyy-MM-dd）
+        status:
+          $ref: '#/components/schemas/TodoStatus'
+        priority:
+          $ref: '#/components/schemas/TodoPriority'
+        isOverdue:
+          type: boolean
+          description: 期限超過フラグ。dueDate が今日より前、かつ status が DONE 以外の場合 true
+        createdBy:
+          $ref: '#/components/schemas/MemberRef'
+        updatedBy:
+          $ref: '#/components/schemas/MemberRef'
+        createdAt:
+          type: string
+          format: date-time
+          description: 作成日時（yyyy-MM-dd'T'HH:mm:ss）
+        updatedAt:
+          type: string
+          format: date-time
+          description: 更新日時（yyyy-MM-dd'T'HH:mm:ss）
+
+    ListTodoResponse:
+      type: object
+      required: [todos]
+      properties:
+        todos:
+          type: array
+          description: TODOリスト。0件の場合は空配列
+          items:
+            $ref: '#/components/schemas/Todo'
+
+    CreateTodoRequest:
+      type: object
+      required: [title, assigneeId, dueDate]
+      properties:
+        title:
+          type: string
+          maxLength: 200
+          description: タイトル（空文字・空白のみは不可）
+        assigneeId:
+          type: integer
+          format: int64
+          description: 担当者ID
+        dueDate:
+          type: string
+          format: date
+          description: 期限（yyyy-MM-dd）
+        priority:
+          type: string
+          maxLength: 10
+          enum: [HIGH, MID, LOW]
+          default: MID
+          description: 優先度（未指定時は MID）。status は指定不可（指定すると 400）
+
+    UpdateTodoRequest:
+      type: object
+      description: 全体更新のため全項目必須
+      required: [title, assigneeId, dueDate, status, priority]
+      properties:
+        title:
+          type: string
+          maxLength: 200
+          description: タイトル（空文字・空白のみは不可）
+        assigneeId:
+          type: integer
+          format: int64
+          description: 担当者ID
+        dueDate:
+          type: string
+          format: date
+          description: 期限（yyyy-MM-dd）
+        status:
+          type: string
+          maxLength: 20
+          enum: [TODO, IN_PROGRESS, DONE]
+          description: ステータス
+        priority:
+          type: string
+          maxLength: 10
+          enum: [HIGH, MID, LOW]
+          description: 優先度
+
+    Member:
+      type: object
+      required: [id, name, createdBy, updatedBy, createdAt, updatedAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: メンバーID
+        name:
+          type: string
+          description: 名前
+        createdBy:
+          $ref: '#/components/schemas/MemberSummary'
+        updatedBy:
+          $ref: '#/components/schemas/MemberSummary'
+        createdAt:
+          type: string
+          format: date-time
+          description: 作成日時（yyyy-MM-dd'T'HH:mm:ss）
+        updatedAt:
+          type: string
+          format: date-time
+          description: 更新日時（yyyy-MM-dd'T'HH:mm:ss）
+
+    ListMemberResponse:
+      type: object
+      required: [members]
+      properties:
+        members:
+          type: array
+          description: メンバーリスト。0件の場合は空配列。id 昇順、削除済みは含めない
+          items:
+            $ref: '#/components/schemas/Member'
+
+    CreateMemberRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 50
+          description: 名前（空文字・空白のみは不可）
+
+    UpdateMemberRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 50
+          description: 名前（空文字・空白のみは不可）
+
+    ErrorResponse:
+      type: object
+      description: 共通エラーレスポンス
+      required: [status, error, message, timestamp]
+      properties:
+        status:
+          type: integer
+          format: int32
+          description: HTTPステータスコード
+        error:
+          type: string
+          description: HTTPステータスの理由句（例 Bad Request、Not Found）
+        message:
+          type: string
+          description: エラーメッセージ
+        timestamp:
+          type: string
+          format: date-time
+          description: エラー発生日時（yyyy-MM-dd'T'HH:mm:ss）
