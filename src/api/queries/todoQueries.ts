@@ -42,3 +42,22 @@ export function useDeleteTodoMutation() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: todoKeys.all }),
   })
 }
+
+/** 指定メンバーが担当する未完了TODOの件数を取得する関数を返す（メンバー削除の確認用） */
+export function useIncompleteTodoCounter() {
+  const queryClient = useQueryClient()
+  return async (assigneeId: number): Promise<number> => {
+    const params: ListTodoParams = {
+      assigneeId,
+      includeCompleted: false,
+      sortBy: 'due_date',
+      sortOrder: 'asc',
+    }
+    const data = await queryClient.fetchQuery({
+      queryKey: todoKeys.list(params),
+      queryFn: () => apiClient.listTodos(params),
+      staleTime: 0,
+    })
+    return data.todos.length
+  }
+}

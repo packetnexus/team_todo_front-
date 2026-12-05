@@ -1,10 +1,14 @@
-import type { Member } from '../../types/member'
+import type { Member, MemberSummary } from '../../types/member'
 import type { MemberRef, TodoPriority, TodoStatus } from '../../types/todo'
 
 export interface MockMember {
   id: number
   name: string
   deleted: boolean
+  createdBy: number
+  updatedBy: number
+  createdAt: string
+  updatedAt: string
 }
 
 export interface MockTodo {
@@ -20,11 +24,13 @@ export interface MockTodo {
   updatedAt: string
 }
 
+const SEED_AT = '2026-10-25T10:00:00'
+
 export const mockMembers: MockMember[] = [
-  { id: 1, name: '佐藤花子', deleted: false },
-  { id: 2, name: '山田太郎', deleted: false },
-  { id: 3, name: '鈴木一郎', deleted: false },
-  { id: 4, name: '田中美咲', deleted: true },
+  { id: 1, name: '佐藤花子', deleted: false, createdBy: 1, updatedBy: 1, createdAt: SEED_AT, updatedAt: SEED_AT },
+  { id: 2, name: '山田太郎', deleted: false, createdBy: 1, updatedBy: 1, createdAt: SEED_AT, updatedAt: SEED_AT },
+  { id: 3, name: '鈴木一郎', deleted: false, createdBy: 1, updatedBy: 2, createdAt: SEED_AT, updatedAt: '2026-10-26T09:00:00' },
+  { id: 4, name: '田中美咲', deleted: true, createdBy: 1, updatedBy: 1, createdAt: SEED_AT, updatedAt: '2026-10-28T09:00:00' },
 ]
 
 function offsetDate(days: number): string {
@@ -48,15 +54,19 @@ export function toMemberRef(id: number): MemberRef {
   return { id, name: member?.name ?? '', isDeleted: member?.deleted ?? false }
 }
 
+function toSummary(id: number): MemberSummary {
+  return { id, name: mockMembers.find((m) => m.id === id)?.name ?? '' }
+}
+
 export function buildMembers(): Member[] {
   return mockMembers
     .filter((m) => !m.deleted)
     .map((m) => ({
       id: m.id,
       name: m.name,
-      createdBy: { id: 1, name: mockMembers[0]!.name },
-      updatedBy: { id: 1, name: mockMembers[0]!.name },
-      createdAt: '2026-10-25T10:00:00',
-      updatedAt: '2026-10-25T10:00:00',
+      createdBy: toSummary(m.createdBy),
+      updatedBy: toSummary(m.updatedBy),
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
     }))
 }
